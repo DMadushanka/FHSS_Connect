@@ -1,0 +1,422 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------
+    // Admin helper function
+    // ------------------------------
+    function isNotBlocked() {
+      // Use get() to check block status. 
+      // IMPORTANT: To avoid recursion, the 'allow get' rule for the user's 
+      // OWN document MUST NOT call isNotBlocked().
+      return request.auth == null || 
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isBlocked', false) != true;
+    }
+
+    // Since isNotBlocked was causing recursive issues, we'll implement it
+    // directly in sensitive write rules instead of a global helper.
+
+    function isAdmin() {
+      return request.auth != null && (
+        request.auth.token.admin == true ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'board']
+      );
+    }
+
+    function isStaff() {
+      return request.auth != null && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in [
+          'staff', 'Hall_Manager', 'Booking_Manager', 
+          'Slider_manager', 'Department_Admin', 'Admin_Assistant'
+        ]
+      );
+    }
+
+    function hasPermission(permission) {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.permissions[permission] == true;
+    }
+
+    function canManageBookings() {
+      return request.auth != null && (
+        isAdmin() ||
+        hasPermission('manage_bookings') ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'booking confirm manager'
+      );
+    }
+
+    function canManageHalls() {
+      return request.auth != null && (
+        isAdmin() ||
+        hasPermission('manage_halls')
+      );
+    }
+
+    function canManageUsers() {
+      return request.auth != null && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff' ||
+        hasPermission('manage_users')
+      );
+    }
+
+    function canManageSlider() {
+      return request.auth != null && (
+        isAdmin() ||
+        hasPermission('manage_slider')
+      );
+    }
+
+    function canManageRoles() {
+      return request.auth != null && (
+        isAdmin() ||
+        hasPermission('manage_users')
+      );
+    }
+
+
+    // ------------------------------
+    // BOOKINGS
+    // ------------------------------
+    match /bookings/{bookingId} {
+
+      // Allow get/read for anyone (calendar/details)
+      allow get: if true;
+      allow list: if true;
+
+      // Create booking only by authenticated users creating their own entry
+      allow create: if request.auth != null && isNotBlocked()
+        && request.auth.uid == request.resource.data.userId;
+
+      // Update allowed for owner (cancel), global admin, or department admin (for their halls)
+      allow update: if request.auth != null && isNotBlocked() && (
+        resource.data.userId == request.auth.uid || 
+        isAdmin() ||
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Department_Admin' && 
+         resource.data.departmentId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.departmentId) ||
+        canManageBookings() ||
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['lecturer', 'lecture'] && 
+         resource.data.type in ['reschedule', 'extra', 'special'])
+      );
+
+      // Only authorized staff can delete
+      allow delete: if request.auth != null && (isAdmin() || canManageBookings());
+    }
+
+
+    // ------------------------------
+    // HALLS
+    // ------------------------------
+    match /halls/{hallId} {
+      allow read: if true;
+      
+      // Admin/Board can do anything. 
+      // Department_Admin can only write if the hall belongs to their department.
+      allow write: if request.auth != null && isNotBlocked() && (
+        isAdmin() || 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Department_Admin' && 
+         request.resource.data.departmentId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.departmentId) ||
+        canManageHalls()
+      );
+    }
+
+
+
+    // ------------------------------
+    // COURSES
+    // ------------------------------
+    match /courses/{courseId} {
+      allow read: if true;
+      allow write: if request.auth != null && isNotBlocked() && isAdmin();
+    }
+
+
+    // ------------------------------
+    // TIMETABLE
+    // ------------------------------
+    match /hall_timetable/{entryId} {
+      allow read: if true;
+      allow write: if request.auth != null && isNotBlocked() && (isAdmin() || 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['lecturer', 'lecture']);
+    }
+
+
+    // ------------------------------
+    // USERS
+    // ------------------------------
+    match /users/{userId} {
+
+      // User creates their own profile or Admin/Board creates staff/role
+      allow create: if request.auth != null && (
+        request.auth.uid == userId || canManageUsers()
+      );
+
+      // Get user doc — owner, admin, or lecturer
+      // Simplified to avoid recursion with isNotBlocked/isAdmin helpers
+      allow get: if request.auth != null;
+
+      // List — allow any authenticated user.
+      // NOTE: resource.data is NOT available in list rules (Firestore limitation),
+      // so we cannot filter by role here. Since individual doc access (get) is
+      // already open to all authenticated users, allowing list doesn't expose
+      // any additional data. This is required for lecturer lookup queries to work
+      // for all roles including students.
+      allow list: if request.auth != null;
+
+      // Update — owner or admin
+      allow update: if request.auth != null && (
+        request.auth.uid == userId || (isNotBlocked() && canManageUsers())
+      );
+
+      // Delete — admin only (or authorized user manager)
+      allow delete: if request.auth != null && isNotBlocked() && canManageUsers();
+    }
+
+
+    // ------------------------------
+    // ROLE INVITES
+    // ------------------------------
+    match /role_invites/{inviteId} {
+
+      // Only authorized staff can manage invites
+      allow create, update, delete: if canManageRoles();
+
+      // Allow invite consumption by ID — even if unauthenticated
+      allow get: if true;
+
+      // Prevent listing all invites
+      allow list: if false;
+    }
+
+
+    // ------------------------------
+    // SLIDER IMAGES
+    // ------------------------------
+    match /slider_images/{imgId} {
+      // Public read so app can display slider
+      allow get, list: if true;
+
+      // Allow authenticated users to create a slide (defaults to pending)
+      allow create: if request.auth != null && isNotBlocked() 
+        && request.resource.data.createdBy == request.auth.uid 
+        && (request.resource.data.status == 'pending' || isAdmin());
+
+      // Owner can update their own slide (if not yet approved, or if they are admin)
+      // Admin/Slider Manager can update anything (to approve/reject)
+      allow update: if request.auth != null && isNotBlocked() && (
+        isAdmin() || canManageSlider() || (
+          resource.data.createdBy == request.auth.uid && 
+          (request.resource.data.status == 'pending' || request.resource.data.status == resource.data.status)
+        )
+      );
+
+      // Owner or Admin can delete
+      allow delete: if request.auth != null && isNotBlocked() && (
+        isAdmin() || canManageSlider() || resource.data.createdBy == request.auth.uid
+      );
+    }
+
+
+    // ------------------------------
+    // NOTIFICATIONS
+    // ------------------------------
+    match /notifications/{notifId} {
+      allow create: if request.auth != null && isNotBlocked();
+      allow read: if request.auth != null;
+      allow update, delete: if request.auth != null && isNotBlocked() && (
+        resource.data.recipientId == request.auth.uid || isStaff()
+      );
+    }
+
+
+    // ------------------------------
+    // ROLES
+    // ------------------------------
+    match /roles/{roleId} {
+      // Allow all authenticated users to read roles so they can fetch their permissions
+      allow read: if request.auth != null;
+      // Only authorized staff can create, update, or delete roles
+      allow write: if canManageRoles();
+    }
+
+
+    // ------------------------------
+    // ISSUE REPORTS (MAINTENANCE)
+    // ------------------------------
+    match /issue_reports/{reportId} {
+      // Any authenticated user can report an issue
+      allow create: if request.auth != null;
+      
+      // Staff can read, update or delete reports
+      allow read, update, delete: if isStaff();
+    }
+
+
+    // ------------------------------
+    // DEPARTMENTS & DEGREES
+    // ------------------------------
+    match /departments/{deptId} {
+      allow read: if true;
+      allow write: if isAdmin();
+
+      match /degrees/{degreeId} {
+        allow read: if true;
+        allow write: if isAdmin();
+      }
+    }
+
+    // ------------------------------
+    // ATTENDANCE SESSIONS
+    // ------------------------------
+    match /sessions/{sessionId} {
+      // Authenticated users (Students/Lecturers) can read sessions to get active ones
+      allow read: if request.auth != null;
+
+      // Only Lecturers/Admins can create sessions
+      allow create: if request.auth != null && (
+        isAdmin() || 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['lecturer', 'lecture']
+      );
+      
+      // Updates allowed by creator or admin (for modifying status)
+      allow update: if request.auth != null && (
+         isAdmin() || 
+         resource.data.lecturerId == request.auth.uid
+      );
+    }
+
+    // ------------------------------
+    // ATTENDANCE RECORDS
+    // ------------------------------
+    match /attendance/{recordId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && isNotBlocked() && 
+         request.resource.data.studentId == request.auth.uid;
+    }
+
+    // ------------------------------
+    // HOLIDAYS
+    // ------------------------------
+    match /holidays/{holidayId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    
+    // ------------------------------
+    // SETTINGS (Global charges, etc)
+    // ------------------------------
+    match /settings/{settingsId} {
+      // Allow all authenticated users to read settings (hall charges)
+      allow read: if request.auth != null;
+      // Only authorized staff/admin can update settings
+      allow write: if canManageHalls();
+    }
+
+
+    // ------------------------------
+    // CHAT MESSAGES
+    // ------------------------------
+    match /chat_messages/{messageId} {
+      // Allow authenticated users to read messages
+      allow read: if request.auth != null;
+      
+      // Allow non-blocked users to send messages
+      allow create: if request.auth != null && isNotBlocked() &&
+        request.resource.data.senderId == request.auth.uid;
+      
+      // Allow updates:
+      // 1. Cooperative tables (collaborative inputs)
+      // 2. Marking message as seen (recipients updating ONLY the 'seen' field to true)
+      // 3. Sender editing/deleting their message:
+      //    - Must preserve senderId, createdAt, groupId, and type
+      //    - Editing content is only allowed if the message has not been seen or deleted
+      //    - Soft-deleting (setting isDeleted = true) is allowed anytime
+      allow update: if request.auth != null && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen']) && request.resource.data.seen == true) ||
+        
+        (isNotBlocked() && (
+          (resource.data.type == 'table' &&
+           request.resource.data.type == 'table' &&
+           request.resource.data.senderId == resource.data.senderId &&
+            (
+              request.auth.uid == resource.data.senderId ||
+              (
+                request.resource.data.tableConfig.title == resource.data.tableConfig.title &&
+                request.resource.data.tableConfig.columns == resource.data.tableConfig.columns &&
+                request.resource.data.tableConfig.limitToOne == resource.data.tableConfig.limitToOne &&
+                request.resource.data.tableConfig.creatorId == resource.data.tableConfig.creatorId &&
+                request.resource.data.tableConfig.get('deadline', null) == resource.data.tableConfig.get('deadline', null) &&
+                (
+                  resource.data.tableConfig.get('deadline', null) == null ||
+                  request.time < timestamp(resource.data.tableConfig.deadline)
+                )
+              )
+            )) ||
+          
+          (resource.data.senderId == request.auth.uid &&
+           request.resource.data.senderId == request.auth.uid &&
+           request.resource.data.createdAt == resource.data.createdAt &&
+           request.resource.data.groupId == resource.data.groupId &&
+           request.resource.data.get('type', 'text') == resource.data.get('type', 'text') &&
+           (
+             (resource.data.get('seen', false) == false && resource.data.get('isDeleted', false) == false && request.resource.data.get('isDeleted', false) == false) ||
+             (request.resource.data.isDeleted == true)
+           )
+          )
+        ))
+      );
+        
+      allow delete: if false;
+    }
+
+
+    // ------------------------------
+    // TASKS (SCHEDULE)
+    // ------------------------------
+    match /tasks/{taskId} {
+      allow read: if request.auth != null && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+      
+      allow create: if request.auth != null && isNotBlocked() && (
+        request.resource.data.userId == request.auth.uid || isAdmin()
+      );
+      
+      allow update, delete: if request.auth != null && isNotBlocked() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ------------------------------
+    // EVENT PARTICIPATION SESSIONS
+    // ------------------------------
+    match /event_participation_sessions/{sessionId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && isNotBlocked();
+      allow update: if request.auth != null && isNotBlocked() && (
+        resource.data.organizerId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ------------------------------
+    // EVENT PARTICIPATION SUBMISSIONS
+    // ------------------------------
+    match /event_participation_submissions/{submissionId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && isNotBlocked() &&
+        request.resource.data.userId == request.auth.uid;
+      allow update, delete: if request.auth != null && isAdmin();
+    }
+
+
+    // ------------------------------
+    // DEFAULT DENY
+    // ------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

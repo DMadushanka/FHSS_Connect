@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+**/dist/
+build/
+**/build/
+.expo/
+**/.expo/
+out/
+**/out/
+
+# Git
+.git/
+
+# Package manager files
+package-lock.json
+**/package-lock.json
+yarn.lock
+**/yarn.lock
+pnpm-lock.yaml
+**/pnpm-lock.yaml
+
+# Logs
+*.log
+**/logs/
+
+# Temp files
+.tmp/
+**/tmp/
+*.bak
+*.swp
+
+# Environment files
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Media files
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.mp4
+*.webm
+*.mov
+
+# Exclude non-project files at root (only allow web_app, mobile app, and .gitignore)
+/*
+!/web_app/
+!/mobile app/
+!/.gitignore
+

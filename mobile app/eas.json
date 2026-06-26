@@ -1,0 +1,42 @@
+{
+    "cli": {
+        "version": ">= 3.0.0",
+        "appVersionSource": "remote"
+    },
+    "build": {
+        "base": {
+            "env": {
+                "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyA_eoslugvrx0CkimpO9BTb5BnJV_E9RIs",
+                "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "unihbooking-9aed4.firebaseapp.com",
+                "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "unihbooking-9aed4",
+                "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "unihbooking-9aed4.firebasestorage.app",
+                "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "748455256775",
+                "EXPO_PUBLIC_FIREBASE_APP_ID": "1:748455256775:android:f19c9337002576b12714e2",
+                "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyBs4jDZ7P5qCe_VzI9j5wH6K7tN8mR2xL0"
+            }
+        },
+        "production": {
+            "extends": "base",
+            "android": {
+                "buildType": "app-bundle"
+            }
+        },
+        "preview": {
+            "extends": "base",
+            "android": {
+                "buildType": "apk"
+            }
+        },
+        "apk-lowest-size": {
+            "extends": "base",
+            "android": {
+                "buildType": "apk"
+            }
+        },
+        "development": {
+            "extends": "base",
+            "developmentClient": true,
+            "distribution": "internal"
+        }
+    }
+}

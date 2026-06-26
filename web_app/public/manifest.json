@@ -1,0 +1,36 @@
+{
+  "name": "FHSS Connect",
+  "short_name": "FHSS Connect",
+  "description": "Faculty of Humanities & Social Sciences Portal - University of Sri Jayewardenepura",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#270905",
+  "theme_color": "#4E0205",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon_v3.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon_v3.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon_v3.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon_v3.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
